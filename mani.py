@@ -1,39 +1,26 @@
+
+
+
+import pytesseract
+pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 from pypdf import PdfReader# قرائة المفات
 import fitz #  ocr قرائة الملفات الممسوحة ب 
 import pytesseract # ocr تحو الصور الى نص 
 from PIL import Image , ImageEnhance,ImageFilter # مكاتب تحسين الصورة وتوضيحها لتحسين القرائة
 from pathlib import Path # مسارات الملفات
-from transformers import AutoTokenizer,AutoModelForSeq2SeqLM,AutoModelForQuestionAnswering,pipeline #مكتبة تحميل نماذج الكاء الاصطناعي الجاهزة
+from transformers import AutoTokenizer,AutoModelForSeq2SeqLM,AutoModelForQuestionAnswering #مكتبة تحميل نماذج الكاء الاصطناعي الجاهزة
 tokenizer = AutoTokenizer.from_pretrained("facebook/bart-large-cnn",local_files_only= True) #يحول النص الى ارقام والعكس ليفهمهما الذكاء الاصطناعي (نموذج التلخيص بارت, تحميل الملفات داخل الجهاز دون انترنت)
 model = AutoModelForSeq2SeqLM.from_pretrained("facebook/bart-large-cnn",local_files_only= True)#AutoModelForSeq2SeqLM: نموذج يأخذ نصاً ويُخرج نصاً آخر، ويُستخدم للتلخيص والترجمة.
 qa_tokenizer = AutoTokenizer.from_pretrained("deepset/roberta-base-squad2",local_files_only= True)#AutoModelForQuestionAnswering: نموذج يستخرج إجابة سؤال من نص تعطيه إياه.
 qa_model = AutoModelForQuestionAnswering.from_pretrained("deepset/roberta-base-squad2",local_files_only= True)#qa_model = نموذج الأسئلة والأجوبة. هو إنجليزي أيضاً، والجزء squad2 يعني أنه قادر على الرد بأن الجواب غير موجود في النص.
-translator = pipeline ("translation", model="Helsinki-NLP/opus-mt-en-ar")#سم النموذج، وهو إنجليزي  عربي. يُحمَّل ويُحفظ على جهازك، وهو يحتاج إنترنت في أول تشغيل فقط، وبعدها يعمل من الذاكرة المحفوظة.
+translator_tokenizer = AutoTokenizer.from_pretrained("Helsinki-NLP/opus-mt-en-ar")
+translator_model = AutoModelForSeq2SeqLM.from_pretrained("Helsinki-NLP/opus-mt-en-ar")
 
 def translate_to_arabic(text):
-    result = translator(text, max_length=512)
-    return result[0]["translation_text"] #الأداة ترجع قائمة فيها قاموس تأخذ العنصر الأول و تأخذ الترجمة من القاموس بمفتاحها.
+    inputs = translator_tokenizer(text, return_tensors="pt", truncation=True, max_length=512)
+    outputs = translator_model.generate(**inputs, max_new_tokens=256)
+    return translator_tokenizer.decode(outputs[0], skip_special_tokens=True)
 
-def translate_to_arabic(text):#تعريف دالة تستقبل نصاً 
-#()"pt" تعني بصيغة PyTorch.إنجليزياً يحوّل النص إلى أرقام. 
-    inputs = pipeline(
-        text,
-        return_tensors="pt",
-        truncation=True,#تقطع النص إذا زاد عن 512 وحدة، فالنص الطويل سيُقطع ولن يُترجم الباقي
-        max_length=512
-    )
-
-    outputs = pipeline.generate(
-        **inputs,
-        max_new_tokens=256
-    )#النموذج يولّد الترجمة. العلامتان ** تفكّان القاموس إلى معاملات منفصلة
-
-    translation = pipeline.decode(
-        outputs[0],#يأخذ أول نتيجة ويحوّلها من أرقام إلى نص عربي، ل 
-        skip_special_tokens=True # pad ويحذف الرموز الخاصة مثل 
-    )
-
-    return translation # تُرجع الدالة الترجمة
 pdf_folder = Path("pdfs") # بجانب مكانpdfs يحدد مجلداً اسمه  البرنامج، لا يتحقق هنا من وجوده
 def clean_text(text): # دالة تنظّف النص المستخرج.
 
