@@ -1,121 +1,150 @@
-from pypdf import PdfReader
-import fitz
-import pytesseract
-from PIL import Image , ImageEnhance,ImageFilter
-from pathlib import Path
-from transformers import AutoTokenizer,AutoModelForSeq2SeqLM,AutoModelForQuestionAnswering
-tokenizer = AutoTokenizer.from_pretrained("facebook/bart-large-cnn")
-model = AutoModelForSeq2SeqLM.from_pretrained("facebook/bart-large-cnn")
-qa_tokenizer = AutoTokenizer.from_pretrained("deepset/roberta-base-squad2")
-qa_model = AutoModelForQuestionAnswering.from_pretrained("deepset/roberta-base-squad2")
-#translator = pipelining ("translation", model="Helsinki-NLP/opus-mt-en-ar")
-# English to Arabic Translation Model
-#translator_tokenizer = AutoTokenizer.from_pretrained(
- #   "Helsinki-NLP/opus-mt-en-ar",
-  #  force_download = True
-#)
-#translator_model = AutoModelForSeq2SeqLM.from_pretrained(
- #   "Helsinki-NLP/opus-mt-en-ar",
-  #  force_download = True
-#)
-
+from pypdf import PdfReader# قرائة المفات
+import fitz #  ocr قرائة الملفات الممسوحة ب 
+import pytesseract # ocr تحو الصور الى نص 
+from PIL import Image , ImageEnhance,ImageFilter # مكاتب تحسين الصورة وتوضيحها لتحسين القرائة
+from pathlib import Path # مسارات الملفات
+from transformers import AutoTokenizer,AutoModelForSeq2SeqLM,AutoModelForQuestionAnswering,pipeline #مكتبة تحميل نماذج الكاء الاصطناعي الجاهزة
+tokenizer = AutoTokenizer.from_pretrained("facebook/bart-large-cnn",local_files_only= True) #يحول النص الى ارقام والعكس ليفهمهما الذكاء الاصطناعي (نموذج التلخيص بارت, تحميل الملفات داخل الجهاز دون انترنت)
+model = AutoModelForSeq2SeqLM.from_pretrained("facebook/bart-large-cnn",local_files_only= True)#AutoModelForSeq2SeqLM: نموذج يأخذ نصاً ويُخرج نصاً آخر، ويُستخدم للتلخيص والترجمة.
+qa_tokenizer = AutoTokenizer.from_pretrained("deepset/roberta-base-squad2",local_files_only= True)#AutoModelForQuestionAnswering: نموذج يستخرج إجابة سؤال من نص تعطيه إياه.
+qa_model = AutoModelForQuestionAnswering.from_pretrained("deepset/roberta-base-squad2",local_files_only= True)#qa_model = نموذج الأسئلة والأجوبة. هو إنجليزي أيضاً، والجزء squad2 يعني أنه قادر على الرد بأن الجواب غير موجود في النص.
+translator = pipeline ("translation", model="Helsinki-NLP/opus-mt-en-ar")#سم النموذج، وهو إنجليزي  عربي. يُحمَّل ويُحفظ على جهازك، وهو يحتاج إنترنت في أول تشغيل فقط، وبعدها يعمل من الذاكرة المحفوظة.
 
 def translate_to_arabic(text):
-    inputs = translator_tokenizer(
+    result = translator(text, max_length=512)
+    return result[0]["translation_text"] #الأداة ترجع قائمة فيها قاموس تأخذ العنصر الأول و تأخذ الترجمة من القاموس بمفتاحها.
+
+def translate_to_arabic(text):#تعريف دالة تستقبل نصاً 
+#()"pt" تعني بصيغة PyTorch.إنجليزياً يحوّل النص إلى أرقام. 
+    inputs = pipeline(
         text,
         return_tensors="pt",
-        truncation=True,
+        truncation=True,#تقطع النص إذا زاد عن 512 وحدة، فالنص الطويل سيُقطع ولن يُترجم الباقي
         max_length=512
     )
 
-    outputs = translator_model.generate(
+    outputs = pipeline.generate(
         **inputs,
         max_new_tokens=256
+    )#النموذج يولّد الترجمة. العلامتان ** تفكّان القاموس إلى معاملات منفصلة
+
+    translation = pipeline.decode(
+        outputs[0],#يأخذ أول نتيجة ويحوّلها من أرقام إلى نص عربي، ل 
+        skip_special_tokens=True # pad ويحذف الرموز الخاصة مثل 
     )
 
-    translation = translator_tokenizer.decode(
-        outputs[0],
-        skip_special_tokens=True
-    )
+    return translation # تُرجع الدالة الترجمة
+pdf_folder = Path("pdfs") # بجانب مكانpdfs يحدد مجلداً اسمه  البرنامج، لا يتحقق هنا من وجوده
+def clean_text(text): # دالة تنظّف النص المستخرج.
 
-    return translation
-pdf_folder = Path("pdfs")
-def clean_text(text):
-    lines = text.splitlines()
+    lines = text.splitlines()#يقسم النص إلى قائمة أسطر
 
-    cleaned_lines=[]
+    cleaned_lines=[]# قائمة فارغة لتجميع الأسطر النظيفة
 
-    for line in lines:
+    for line in lines:#يمر على الاسطر
 
-        line = line.strip()
+        line = line.strip()#يحذف المسافات من بداية السطر ونهايته
 
-        if line :
-            cleaned_lines.append(line)
+        if line : #اذا كان السطر غير فارغ
+            cleaned_lines.append(line) #يضيفه للقائمة
         
 
-    cleaned_text = "\n".join(cleaned_lines)
-    return cleaned_text
+    cleaned_text = "\n".join(cleaned_lines)#يجمع الأسطر في نص واحد، بينها سطر جديد.
 
-    return cleaned_text
+    return cleaned_text # يُرجع النص النظيف
 def split_text(text, chunk_size=800):
-    words = text.split()
+    words = text.split()#يقسم النص الى قائمة كلمات حسب المسافات
     chunks = []
-    for i in range(0, len(words), chunk_size):
-        chunk = "".join(words[i:i + chunk_size])
+    for i in range(0, len(words), chunk_size):#تصنع ارقام باخر ثلاث قيم الاولى 0 وهي البداية والثانية len(words) وهي عدد الكلمات كله وهي النهاية والثالثة chunk_size وهي حجم القفزة يعني اذا عندك 2000 كلمة تكون قيم i هي 0 ثم 800 ثم 1600
+        chunk = " ".join(words[i:i + chunk_size])#يرجع الكلمات نصا واحدا ويضع بينها مسافة
         chunks.append(chunk)
     return chunks
+#نقطع النص الى قطع لنه لا يتحمل اكثر من 800
 
-
-def oct_pdf():
-    pdf_name = input("Enter PDF filee name:")
-    file_path = pdf_folder /pdf_name
-    if not file_path.exists():
+def ocr_pdf():
+    pdf_name = input("Enter PDF file name:")
+    file_path = pdf_folder /pdf_name #علامة/  تدمج المسار يعني تصير النتيجة pdfs ثم اسم الملف
+    if not file_path.exists(): #يتحقق هل الملف موجود فعلا
         print("PDF file not found!")
         return ""
 
-    doc = fitz.open(file_path)
-    full_text = ""
+    doc = fitz.open(file_path)#  fitz يفتح ملف بمكتبة 
+    full_text = ""#  نص فاضي نجمع فيه كل ما نقرأه
     print("\n Starting OCR...")
-    for page_number, page in enumerate(doc,1):
-        print(f"Reading page {page_number}/ {len(doc)}...")
-        pix = page.get_pixmap(matrix=fitz.Matrix(2,2))
-        image = Image.frombytes("RGB",[pix.width,pix.height], pix.samples)
-        image = image.convert("L")
-        image = ImageEnhance.Contrast(image).enhance(2)
-        image = image.filter(ImageFilter.SHARPEN)
-        text = pytesseract.image_to_string(image)
-        full_text += text + "\n"
-    doc.close()
-    print("\nOCR completed!")
+    for page_number, page in enumerate(doc,1):#  يمر على صفحات الملف صفحة صفحة و 
+        # enumerate تعطيك رقم الصفحة مع الصفحة نفسها والرقم 1 داخل القوس يعني ان العد يبدأ من 1 بدل 0
+        print(f"Reading page {page_number}/ {len(doc)}...") 
+        pix = page.get_pixmap(matrix=fitz.Matrix(2,2))# يحول الصفحة الى صورة من نقاط والـ Matrix(2,2) داخل القوس تكبر الصورة مرتين بالعرض ومرتين بالطول فتصير اوضح وقراءتها اسهل
+        image = Image.frombytes("RGB",[pix.width,pix.height], pix.samples)# يبني صورة من البيانات الخام
+        image = image.convert("L")# يحول الصورة الى رمادي وحرف ل  يعني درجات الرمادي وهذا يساعد الـ ocr 
+        image = ImageEnhance.Contrast(image).enhance(2)# ينشئ اداة تحكم في التباين ثم enhance(2) تضاعف التباين والقيمة 1 تعني بدون تغيير
+        image = image.filter(ImageFilter.SHARPEN)# يطبق فلتر يزيد حدة حواف الحروف
+        text = pytesseract.image_to_string(image)# يقرا الصورة ويستخرج منها النص
+        full_text += text + "\n"#يضيف نص الصفحة الى النص الكامل مع سطر جديد
+    doc.close()# يغلق الملف
+    print("\n OCR completed!")
     print("\n--- OCR TEXT---")
-    print(full_text[:3000])
+    print(full_text[:3000])# يطبع اول 3000 كلمة
     return full_text
 
-def read_pdf():
+def read_pdf():#
     pdf_name = input("Enter PDF file name:")
     file_path= pdf_folder/ pdf_name
     if not file_path.exists():
         print("PDF file not found!")
         return 
 
-    import PyPDF2
+    # import PyPDF2
     full_text = ""
     with open (file_path , "rb") as file:
-         reader = PyPDF2.PdfReader(file)
+        reader = PdfReader(file)
+        #reader = PyPDF2.PdfReader(file)
 
     
     
          #print("n PDF Content:\n")
-         for page_number , page in enumerate(reader.pages ,1):
-          text = page.extract_text()
+        for page_number , page in enumerate(reader.pages ,1):
+            text = page.extract_text()
 
-          if text:
-            full_text += text +"\n"
-        
-    print("\n PDF read successfuiiy!")
-    print("\nNumber of pages:", len(reader.pages))
-    print("\n---PDF TEXT---")
-    print(full_text[:3000])
+            if text:
+                full_text += text +"\n"
+            
+        print("\n PDF read successfuiiy!")
+        print("\nNumber of pages:", len(reader.pages))
+        print("\n---PDF TEXT---")
+        print(full_text[:3000])
+        return full_text
+def read_pdf_file(file_path):
+    file_path = Path(file_path)
+
+    if not file_path.exists():
+        raise FileNotFoundError("PDF file not found!")
+
+    doc = fitz.open(file_path)
+    full_text = ""
+
+    for page_number, page in enumerate(doc, 1):
+        print(f"Reading page {page_number}/{len(doc)}")
+
+        text = page.get_text("text")
+
+        if not text.strip():
+            pix = page.get_pixmap(matrix=fitz.Matrix(2, 2))
+            image = Image.frombytes(
+                "RGB",
+                [pix.width, pix.height],
+                pix.samples
+            )
+
+            image = image.convert("L")
+            image = ImageEnhance.Contrast(image).enhance(2)
+            image = image.filter(ImageFilter.SHARPEN)
+
+            text = pytesseract.image_to_string(image)
+
+        full_text += text + "\n"
+
+    doc.close()
     return full_text
 def summarize_text(text):
     chunks = split_text(text)
@@ -275,8 +304,13 @@ def search_lecture():
 load_lectures()
 
 import torch
-def ask_question(text):
-    question = input("Ask your question: ")
+def ask_question(text, question):
+
+    if not text.strip():
+        return "Please load a PDF first."
+
+    if not question.strip():
+        return "Please enter a question."
 
     words = question.lower().split()
     sentences = text.split(".")
@@ -290,8 +324,7 @@ def ask_question(text):
             results.append(sentence.strip())
 
     if not results:
-        print("No relevant information found.")
-        return
+        return "No relevant information found."
 
     context = " ".join(results[:5])
 
@@ -308,6 +341,9 @@ def ask_question(text):
     start_position = outputs.start_logits.argmax()
     end_position = outputs.end_logits.argmax()
 
+    if end_position < start_position:
+        return "No clear answer found."
+
     answer_tokens = inputs["input_ids"][
         0, start_position:end_position + 1
     ]
@@ -317,114 +353,139 @@ def ask_question(text):
         skip_special_tokens=True
     )
 
-    print("\n===== AI ANSWER =====")
-    print(answer)
-
+    return answer
 def generate_quiz(text):
+
     import re
+    import random
 
     sentences = re.split(r'[.!?\n]+', text)
+
     useful_sentences = []
 
     for sentence in sentences:
         sentence = sentence.strip()
 
         if len(sentence.split()) >= 8:
-            useful_sentences.append(sentence)
+            if sentence not in useful_sentences:
+                useful_sentences.append(sentence)
 
-        if len(useful_sentences) == 5:
+    if len(useful_sentences) < 4:
+        return []
+
+    random.shuffle(useful_sentences)
+
+    selected = useful_sentences[:10]
+
+    quiz_questions = []
+
+    for i, sentence in enumerate(selected, 1):
+
+        words = sentence.split()
+
+        if i % 2 == 1:
+
+            wrong_options = random.sample(
+                [s for s in useful_sentences if s != sentence],
+                3
+            )
+
+            options = wrong_options + [sentence]
+
+            random.shuffle(options)
+
+            correct_answer = options.index(sentence)
+
+            question = {
+                "type": "MCQ",
+                "question": "Which statement is found in the lecture?",
+                "options": options,
+                "answer": correct_answer
+            }
+
+        else:
+
+            word_index = random.randrange(len(words))
+
+            correct_word = re.sub(
+                r'^[^\w]+|[^\w]+$',
+                '',
+                words[word_index]
+            )
+
+            if not correct_word:
+                continue
+
+            question_words = words.copy()
+
+            question_words[word_index] = "__"
+
+            question = {
+                "type": "Fill",
+                "question": "Complete the sentence: " + " ".join(question_words),
+                "answer": correct_word
+            }
+
+        quiz_questions.append(question)
+
+    return quiz_questions
+if __name__ == "__main__":
+
+    while True:
+
+        show_menu()
+        choice = input("\nChoose an option: ")
+
+        if choice == "1":
+            add_lecture()
+
+        elif choice == "2":
+            view_lecture()
+
+        elif choice == "3":
+            search_lecture()
+
+        elif choice == "4":
+            print("\nThank you for using AI Study Assistant")
+            print("Goodbye!")
             break
 
-    if not useful_sentences:
-        print("Not enough text to generate quiz.")
-        return
+        elif choice == "5":
+            read_pdf()
 
-    print("\n===== BILINGUAL QUIZ | اختبار باللغتين =====")
+        elif choice == "6":
 
-    for i, sentence in enumerate(useful_sentences, 1):
-        print(f"\n{i}. Lecture sentence:")
-        print(sentence)
+            full_text = ocr_pdf()
+            current_pdf_text = full_text
 
-        try:
-            arabic_translation = translate_to_arabic(sentence)
-            print("\nArabic translation | الترجمة العربية:")
-            print(arabic_translation)
-        except Exception as error:
-            print("Translation failed:", error)
+            if full_text:
+                cleaned_text = clean_text(full_text)
+                summary = summarize_text(cleaned_text)
 
-        print("\nQuestion | السؤال:")
-        print("What does this statement mean?")
-        print("ماذا تعني هذه العبارة؟")
+                print("\n==== PDF SUMMARY ====")
+                print(summary)
 
-        print("\nAnswer | الإجابة:")
-        print("Explain the statement using the lecture.")
-        print("اشرح العبارة اعتماداً على المحاضرة.")
+                save_summary(summary)
 
-    print("\n===== QUIZ FINISHED | انتهى الاختبار =====")
+            else:
+                print("No text found.")
 
-while True:
+        elif choice == "7":
+            view_summaries()
 
-    show_menu()
-    choice = input("\nChoose an option:")
+        elif choice == "8":
 
-    if choice =="1":
+            if current_pdf_text:
+                ask_question(clean_text(current_pdf_text))
+            else:
+                print("No PDF loaded. Please choose option 6 first.")
 
-        add_lecture()
+        elif choice == "9":
 
-    elif choice == "2":
+            if current_pdf_text:
+                generate_quiz(clean_text(current_pdf_text))
+            else:
+                print("No PDF loaded. Please choose option 6 first.")
 
-        view_lecture()
-
-    elif choice =="3":
-
-        search_lecture()
-
-    elif choice == "4":
-
-        print("\n Think Yuo for using AI Study Assistant")
-        print("goodbye!")
-
-    elif choice =="5":
-
-        read_pdf()
-        print("\nPDF read successfully!")
-
-    elif choice == "6":
-        print("STEP 1")
-
-        full_text = oct_pdf()
-
-        current_pdf_text = full_text
-
-        print("STEP 2")
-
-        
-        if full_text:
-            cleaned_text = clean_text(full_text)
-
-            print("\n==== CLEANED TEXT====")
-            print(cleaned_text[:3000])
-
-            summary = summarize_text(cleaned_text)
-
-            print("\n==== PDF SUMMARY ====")
-            print(summary)
-            save_summary(summary)
-    
         else:
-           print("STEP 4 - NO text found")
-
-    elif choice == "7":
-        view_summaries()
-
-    elif choice == "8":
-      if current_pdf_text:
-        print("PDF text length:", len(current_pdf_text))
-        print("PDF text sample:", current_pdf_text[:500])
-        ask_question(clean_text(current_pdf_text))
-    elif choice == "9":
-      if current_pdf_text:
-        cleaned_text = clean_text(current_pdf_text)
-        generate_quiz(cleaned_text)
-      else:
-        print("No PDF loaded. Please choose option 6 first.")
+            print("Invalid choice!")
